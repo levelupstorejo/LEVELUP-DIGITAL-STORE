@@ -471,7 +471,7 @@ export function normalizeProductRow(row: Record<string, any>): Product | null {
 
   const rawStock = pickValue(row, ['stock', 'quantity', 'qty', 'inventory', 'availableQty']);
   const stock = rawStock !== undefined ? Math.max(0, Math.floor(parseNum(rawStock, 0))) : 1;
-  const explicitInStock = pickValue(row, ['inStock', 'in_stock', 'available', 'isActive', 'active']);
+  const explicitInStock = pickValue(row, ['inStock', 'in_stock', 'available', 'isActive', 'is_active', 'active']);
   const inStock = explicitInStock !== undefined ? parseBool(explicitInStock) && stock > 0 : stock > 0;
 
   const rawImage = pickValue(row, [
@@ -594,41 +594,52 @@ export function normalizeOrderRow(row: Record<string, any>): OrderRecord | null 
   const id = String(row.$id || row.id || '');
   if (!id) return null;
 
+  let details: any = {};
+  const rawDetails = row.delivery_details;
+  if (typeof rawDetails === 'string' && rawDetails.trim()) {
+    try { details = JSON.parse(rawDetails); }
+    catch { details = { legacyDetails: rawDetails }; }
+  } else if (rawDetails && typeof rawDetails === 'object') {
+    details = rawDetails;
+  }
+  if (Array.isArray(details)) details = { items: details };
+
   const rawPayment = String(
     pickValue(row, ['paymentStatus', 'payment_status', 'payStatus']) || 'pending'
   ).toLowerCase();
-  const paymentStatus: PaymentStatus = ['pending', 'paid', 'rejected', 'failed', 'refunded'].includes(rawPayment)
-    ? (rawPayment as PaymentStatus)
-    : 'pending';
+  const paymentStatus: PaymentStatus =
+    ['pending', 'paid', 'rejected', 'failed', 'refunded'].includes(rawPayment)
+      ? (rawPayment as PaymentStatus)
+      : 'pending';
 
   const rawDelivery = String(
     pickValue(row, ['deliveryStatus', 'delivery_status', 'status', 'orderStatus', 'order_status']) ||
       'pending'
   ).toLowerCase();
   const deliveryStatus: DeliveryStatus = [
-    'pending',
-    'processing',
-    'ready',
-    'delivered',
-    'cancelled',
+    'pending', 'processing', 'ready', 'delivered', 'cancelled',
   ].includes(rawDelivery)
     ? (rawDelivery as DeliveryStatus)
-    : rawDelivery === 'completed'
-      ? 'delivered'
-      : 'pending';
+    : rawDelivery === 'completed' ? 'delivered' : 'pending';
 
   const rawActivation = String(
     pickValue(row, ['activationStatus', 'activation_status']) || ''
   ).toLowerCase();
-  const activationStatus: ActivationStatus = ['pending', 'in_progress', 'completed'].includes(
-    rawActivation
-  )
-    ? (rawActivation as ActivationStatus)
-    : deliveryStatus === 'delivered'
-      ? 'completed'
-      : deliveryStatus === 'processing'
-        ? 'in_progress'
-        : 'pending';
+  const activationStatus: ActivationStatus =
+    ['pending', 'in_progress', 'completed'].includes(rawActivation)
+      ? (rawActivation as ActivationStatus)
+      : deliveryStatus === 'delivered' ? 'completed'
+      : deliveryStatus === 'processing' ? 'in_progress' : 'pending';
+
+  const storedItems = pickValue(row, ['items', 'orderItems', 'order_items', 'products']);
+  const primaryItems = storedItems ?? details.items;
+  const fallbackItems = row.product_name ? [{
+    productId: row.product_id || '',
+    name: row.product_name,
+    quantity: row.quantity || 1,
+    unitPrice: row.product_price || 0,
+    fulfillmentMethod: row.activation_method || 'store_activation',
+  }] : [];
 
   return {
     id,
@@ -641,12 +652,12 @@ export function normalizeOrderRow(row: Record<string, any>): OrderRecord | null 
     customerPhone: String(
       pickValue(row, ['customerPhone', 'customer_phone', 'phone', 'mobile', 'whatsapp']) || ''
     ),
-    items: normalizeOrderItems(pickValue(row, ['items', 'orderItems', 'order_items', 'products'])),
+    items: normalizeOrderItems(primaryItems ?? fallbackItems),
     totalAmount: parseNum(
-      pickValue(row, ['totalAmount', 'total_amount', 'total', 'amount', 'price']),
+      pickValue(row, ['totalAmount', 'total_amount', 'total_price', 'total', 'amount', 'price']),
       0
     ),
-    currency: String(pickValue(row, ['currency']) || 'USD').toUpperCase(),
+    currency: String(row.currency || details.currency || 'USD').toUpperCase(),
     paymentMethod: pickValue(row, ['paymentMethod', 'payment_method'])
       ? String(pickValue(row, ['paymentMethod', 'payment_method']))
       : undefined,
@@ -658,7 +669,7 @@ export function normalizeOrderRow(row: Record<string, any>): OrderRecord | null 
       : undefined,
     adminNote: pickValue(row, ['adminNote', 'admin_note', 'instructions', 'fulfillmentNote'])
       ? String(pickValue(row, ['adminNote', 'admin_note', 'instructions', 'fulfillmentNote']))
-      : undefined,
+      : details.adminNote ? String(details.adminNote) : undefined,
     createdAt: String(row.$createdAt || pickValue(row, ['createdAt', 'created_at']) || new Date().toISOString()),
     updatedAt: row.$updatedAt ? String(row.$updatedAt) : undefined,
   };
@@ -706,14 +717,7 @@ function mapFieldsToExistingColumns(
   const payload: Record<string, any> = {};
 
   if (columns.length === 0) {
-    // If schema introspection is unavailable (no read-schema scope), send first alias only
-    // while strictly stripping banned sensitive keys.
-    for (const group of candidateGroups) {
-      if (group.value === undefined) continue;
-      const key = group.aliases[0];
-      if (BANNED_SENSITIVE_KEY_PATTERN.test(key)) continue;
-      payload[key] = group.value;
-    }
+    // Fail closed: never guess Appwrite column names when schema is unavailable.
     return payload;
   }
 
@@ -872,7 +876,7 @@ function buildProductPayload(columns: AppwriteSchemaColumn[], input: Partial<Pro
     { aliases: ['discountPrice', 'discount_price', 'salePrice', 'sale_price', 'offerPrice', 'offer_price', 'finalPrice'], value: discPrice },
     { aliases: ['currency', 'currencyCode'], value: input.currency?.trim() || 'USD' },
     { aliases: ['stock', 'quantity', 'qty', 'inventory', 'availableQty'], value: stockNum },
-    { aliases: ['inStock', 'in_stock', 'available', 'isActive', 'active'], value: input.inStock },
+    { aliases: ['inStock', 'in_stock', 'available', 'isActive', 'is_active', 'active'], value: input.inStock },
     { aliases: ['imageUrl', 'image_url', 'image', 'cover', 'coverUrl', 'cover_url', 'thumbnail'], value: safeImage },
     { aliases: ['galleryImages', 'gallery_images', 'gallery', 'images'], value: input.galleryImages?.map(sanitizeImageUrl).filter(Boolean) },
     { aliases: ['fulfillmentOptions', 'fulfillment_options', 'activationOptions', 'activation_options', 'deliveryOptions', 'delivery_options', 'methods'], value: opts },
@@ -921,36 +925,67 @@ export async function createOrder(input: {
 }): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
   const ctx = await discoverAppwriteContext();
   if (!ctx) {
-    return {
-      ok: false,
-      error: 'قاعدة البيانات Appwrite غير متصلة حالياً. يرجى ضبط إعدادات الاتصال في الخادم.',
-    };
+    return { ok: false, error: 'قاعدة البيانات Appwrite غير متصلة حالياً.' };
+  }
+  if (!Array.isArray(input.items) || input.items.length === 0) {
+    return { ok: false, error: 'لا يمكن حفظ طلب بدون منتجات.' };
   }
 
-  // Strictly sanitize item payloads so no sensitive password or key can ever be stored.
   const cleanItems = input.items.map((item) => ({
-    productId: item.productId,
-    name: item.name,
-    quantity: item.quantity,
-    unitPrice: item.unitPrice,
+    productId: String(item.productId || ''),
+    name: String(item.name || 'منتج رقمي'),
+    quantity: Math.max(1, Math.floor(parseNum(item.quantity, 1))),
+    unitPrice: Math.max(0, parseNum(item.unitPrice, 0)),
     fulfillmentMethod: item.fulfillmentMethod,
     duration: item.duration || '',
     accountIdentifier: (item.accountIdentifier || '').slice(0, 120),
   }));
 
+  const primary = cleanItems[0];
+  const methods = [...new Set(cleanItems.map((item) => item.fulfillmentMethod))];
+  const activationMethod = methods.length === 1 ? methods[0] : 'multiple';
+  const suffix = input.orderNumber.split('-').pop() || '';
+  const parsedSequence = /^[0-9a-f]{1,8}$/i.test(suffix) ? parseInt(suffix, 16) : 0;
+  const orderSequence = Math.max(1, parsedSequence || (Date.now() % 2147483647));
+
+  const details = JSON.stringify({
+    version: 1,
+    items: cleanItems,
+    adminNote: '',
+    currency: input.currency || 'USD',
+  });
+
   const data = mapFieldsToExistingColumns(ctx.ordersColumns, [
     { aliases: ['orderNumber', 'order_number', 'orderCode', 'order_code', 'number'], value: input.orderNumber },
     { aliases: ['customerName', 'customer_name', 'name', 'buyerName'], value: input.customerName.trim() },
     { aliases: ['customerPhone', 'customer_phone', 'phone', 'mobile', 'whatsapp'], value: input.customerPhone.trim() },
-    { aliases: ['items', 'orderItems', 'order_items', 'products'], value: JSON.stringify(cleanItems) },
-    { aliases: ['totalAmount', 'total_amount', 'total', 'amount', 'price'], value: input.totalAmount },
-    { aliases: ['currency'], value: input.currency || 'USD' },
+    { aliases: ['product_id'], value: primary.productId },
+    { aliases: ['product_name'], value: primary.name },
+    { aliases: ['product_price'], value: primary.unitPrice },
+    { aliases: ['quantity'], value: primary.quantity },
+    { aliases: ['totalAmount', 'total_amount', 'total_price', 'total', 'amount'], value: input.totalAmount },
+    { aliases: ['delivery_details'], value: details },
+    { aliases: ['order_number_seq'], value: orderSequence },
+    { aliases: ['activation_method'], value: activationMethod },
+    { aliases: ['orderStatus', 'order_status'], value: 'pending' },
+    { aliases: ['deliveryStatus', 'delivery_status', 'status'], value: 'pending' },
     { aliases: ['paymentMethod', 'payment_method'], value: input.paymentMethod || 'contact_admin' },
     { aliases: ['paymentStatus', 'payment_status', 'payStatus'], value: 'pending' },
     { aliases: ['activationStatus', 'activation_status'], value: 'pending' },
-    { aliases: ['deliveryStatus', 'delivery_status', 'status', 'orderStatus', 'order_status'], value: 'pending' },
     { aliases: ['customerNote', 'customer_note', 'notes', 'note'], value: input.customerNote?.trim() || '' },
   ]);
+
+  const required = [
+    'order_number', 'customer_name', 'customer_phone', 'product_id',
+    'product_name', 'product_price', 'quantity', 'total_price',
+    'order_number_seq', 'activation_method', 'order_status',
+    'delivery_status', 'payment_method', 'payment_status',
+    'activation_status',
+  ];
+  const missing = required.filter((key) => data[key] === undefined);
+  if (missing.length) {
+    return { ok: false, error: 'حقول طلب مطلوبة غير جاهزة: ' + missing.join(', ') };
+  }
 
   const res = await appwriteFetch(buildRowsPath(ctx, ctx.ordersTableId), {
     method: 'POST',
@@ -1003,17 +1038,41 @@ export async function updateOrderStatus(
   }
 ): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
   const ctx = await discoverAppwriteContext();
-  if (!ctx) {
-    return { ok: false, error: 'قاعدة البيانات Appwrite غير متصلة.' };
-  }
+  if (!ctx) return { ok: false, error: 'قاعدة البيانات Appwrite غير متصلة.' };
 
-  const data = mapFieldsToExistingColumns(ctx.ordersColumns, [
+  const candidates: Array<{ aliases: string[]; value: any }> = [
     { aliases: ['paymentStatus', 'payment_status', 'payStatus'], value: input.paymentStatus },
     { aliases: ['activationStatus', 'activation_status'], value: input.activationStatus },
-    { aliases: ['deliveryStatus', 'delivery_status', 'status', 'orderStatus', 'order_status'], value: input.deliveryStatus },
-    { aliases: ['adminNote', 'admin_note', 'instructions', 'fulfillmentNote'], value: input.adminNote?.trim() },
-  ]);
+    { aliases: ['deliveryStatus', 'delivery_status', 'status'], value: input.deliveryStatus },
+    { aliases: ['orderStatus', 'order_status'], value: input.deliveryStatus },
+  ];
 
+  if (input.adminNote !== undefined) {
+    if (!ctx.ordersColumns.some((column) => column.key === 'delivery_details')) {
+      return { ok: false, error: 'عمود delivery_details غير متاح لحفظ ملاحظة الإدارة.' };
+    }
+    const current = await appwriteFetch(buildRowsPath(ctx, ctx.ordersTableId, id), {
+      method: 'GET',
+    });
+    if (!current.ok || !current.data) {
+      return { ok: false, error: 'تعذر قراءة الطلب قبل تحديث ملاحظته.' };
+    }
+
+    let details: any = {};
+    const raw = current.data.delivery_details;
+    if (typeof raw === 'string' && raw.trim()) {
+      try { details = JSON.parse(raw); }
+      catch { details = { legacyDetails: raw }; }
+    } else if (raw && typeof raw === 'object') {
+      details = raw;
+    }
+    if (Array.isArray(details)) details = { items: details };
+    details.adminNote = input.adminNote.trim();
+
+    candidates.push({ aliases: ['delivery_details'], value: JSON.stringify(details) });
+  }
+
+  const data = mapFieldsToExistingColumns(ctx.ordersColumns, candidates);
   const res = await appwriteFetch(buildRowsPath(ctx, ctx.ordersTableId, id), {
     method: 'PATCH',
     body: JSON.stringify({ data }),
