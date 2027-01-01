@@ -1345,7 +1345,24 @@ export async function getOrderDelivery(
       return { ok: false, error: 'تعذر قراءة بيانات التسليم.' };
     }
 
-    const rows = result.data?.rows || [];
+    let rows = result.data?.rows || [];
+
+    if (Array.isArray(rows) && rows.length === 0) {
+      const allRowsResult = await appwriteFetch(
+        buildRowsPath(ctx, ctx.orderDeliveriesTableId),
+        { method: 'GET' }
+      );
+      if (allRowsResult.ok) {
+        const allRows = allRowsResult.data?.rows || [];
+        if (Array.isArray(allRows)) {
+          rows = allRows.filter(
+            (row: Record<string, any>) =>
+              String(row.order_id || '').trim() === orderId.trim()
+          );
+        }
+      }
+    }
+
     if (!Array.isArray(rows) || rows.length !== 1) {
       return { ok: false, error: 'لا توجد بيانات تسليم صالحة لهذا الطلب.' };
     }
