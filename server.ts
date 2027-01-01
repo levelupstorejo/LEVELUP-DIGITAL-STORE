@@ -109,6 +109,27 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
+// Allow the GitHub Pages storefront to call this Render API.
+const ALLOWED_FRONTEND_ORIGIN = 'https://levelupstorejo.github.io';
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+
+  if (origin === ALLOWED_FRONTEND_ORIGIN) {
+    res.setHeader('Access-Control-Allow-Origin', ALLOWED_FRONTEND_ORIGIN);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(origin === ALLOWED_FRONTEND_ORIGIN ? 204 : 403);
+    return;
+  }
+
+  next();
+});
+
 app.use(express.json({ limit: '1mb' }));
 
 // Session signing secret: reads env var or generates ephemeral CSPRNG key in memory.

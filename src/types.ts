@@ -136,13 +136,15 @@ export interface ConnectionStatus {
   errorMessage?: string;
 }
 
+const OFFICIAL_ASSET_BASE = `${import.meta.env.BASE_URL}src/assets/images/`;
+
 export const OFFICIAL_ASSETS = {
-  proGamerHero: '/src/assets/images/pro_gamer_l_hero_1798749457891.jpg',
-  xboxTitanium: '/src/assets/images/sec_xbox_titanium_1798749457748.jpg',
-  fortniteCyber: '/src/assets/images/sec_fortnite_cyber_1798749457928.jpg',
-  psMonolith: '/src/assets/images/sec_ps_monolith_1798749459483.jpg',
-  entertainmentCinema: '/src/assets/images/sec_entertainment_cinema_1798749459074.jpg',
-  digitalVaultCards: '/src/assets/images/sec_digital_vault_cards_1798749459745.jpg',
+  proGamerHero: `${OFFICIAL_ASSET_BASE}pro_gamer_l_hero_1798749457891.jpg`,
+  xboxTitanium: `${OFFICIAL_ASSET_BASE}sec_xbox_titanium_1798749457748.jpg`,
+  fortniteCyber: `${OFFICIAL_ASSET_BASE}sec_fortnite_cyber_1798749457928.jpg`,
+  psMonolith: `${OFFICIAL_ASSET_BASE}sec_ps_monolith_1798749459483.jpg`,
+  entertainmentCinema: `${OFFICIAL_ASSET_BASE}sec_entertainment_cinema_1798749459074.jpg`,
+  digitalVaultCards: `${OFFICIAL_ASSET_BASE}sec_digital_vault_cards_1798749459745.jpg`,
 } as const;
 
 export const STORE_CATEGORIES: StoreCategoryDef[] = [

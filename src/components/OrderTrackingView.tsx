@@ -1,3 +1,4 @@
+import { apiUrl } from '../api.ts';
 import { useState } from 'react';
 import { Check, Copy, Search, Eye, EyeOff } from 'lucide-react';
 import type { DeliveryStatus, OrderRecord, PaymentMethodId } from '../types.ts';
@@ -52,7 +53,7 @@ export function OrderTrackingView({
     setShowDeliveryKey(false);
     setLoading(true);
     try {
-      const res = await fetch('/api/orders/track', {
+      const res = await fetch(apiUrl('/api/orders/track'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orderNumber, phone }),

@@ -1,3 +1,4 @@
+import { apiUrl } from '../api.ts';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
@@ -163,7 +164,7 @@ export function AdminDashboard({
   const [handoffBusy, setHandoffBusy] = useState(false);
 
   useEffect(() => {
-    fetch('/api/admin/session')
+    fetch(apiUrl('/api/admin/session'))
       .then((r) => r.json())
       .then((d) =>
         setSessionInfo({
@@ -178,7 +179,7 @@ export function AdminDashboard({
     async (url: string, options: RequestInit = {}) => {
       const headers = new Headers(options.headers || {});
       if (token) headers.set('Authorization', `Bearer ${token}`);
-      return fetch(url, { ...options, headers });
+      return fetch(apiUrl(url), { ...options, headers });
     },
     [token]
   );
@@ -265,7 +266,7 @@ export function AdminDashboard({
       const endpoint = sessionInfo?.firstRunClaimAvailable
         ? '/api/admin/claim'
         : '/api/admin/login';
-      const res = await fetch(endpoint, {
+      const res = await fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),

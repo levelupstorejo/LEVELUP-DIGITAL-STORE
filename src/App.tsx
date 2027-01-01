@@ -1,3 +1,4 @@
+import { apiUrl } from './api.ts';
 import { useCallback, useEffect, useState } from 'react';
 import type {
   CartItem,
@@ -47,7 +48,7 @@ export default function App() {
   const loadCatalog = useCallback(async () => {
     setLoadingProducts(true);
     try {
-      const res = await fetch('/api/products');
+      const res = await fetch(apiUrl('/api/products'));
       const data = await res.json();
       setConnected(Boolean(data.connected));
       setConnectionError(data.error);
@@ -63,7 +64,7 @@ export default function App() {
 
   const loadCategoryImages = useCallback(async () => {
     try {
-      const res = await fetch('/api/category-images');
+      const res = await fetch(apiUrl('/api/category-images'));
       const data = await res.json();
       if (data && data.images && typeof data.images === 'object') {
         setCategoryImages(data.images);

@@ -1,3 +1,4 @@
+import { apiUrl } from '../api.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Eye, Save, Upload, X } from 'lucide-react';
 import type { StoreCategoryDef, StoreCategoryId } from '../types.ts';
