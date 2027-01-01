@@ -41,23 +41,39 @@ function encryptOrderDelivery(
   kind: 'key' | 'instructions',
   value: string
 ): string {
-  const key = getOrderDeliveryEncryptionKey();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([
-    cipher.update(value, 'utf8'),
-    cipher.final(),
-  ]);
+  let stage = 'read-key';
+  try {
+    const key = getOrderDeliveryEncryptionKey();
 
-  const payload: EncryptedOrderDelivery = {
-    version: 1,
-    kind,
-    iv: iv.toString('base64'),
-    tag: cipher.getAuthTag().toString('base64'),
-    ciphertext: ciphertext.toString('base64'),
-  };
+    stage = 'generate-iv';
+    const iv = crypto.randomBytes(12);
 
-  return JSON.stringify(payload);
+    stage = 'create-cipher';
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+
+    stage = 'encrypt-value';
+    const ciphertext = Buffer.concat([
+      cipher.update(value, 'utf8'),
+      cipher.final(),
+    ]);
+
+    stage = 'build-payload';
+    const payload: EncryptedOrderDelivery = {
+      version: 1,
+      kind,
+      iv: iv.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64'),
+      ciphertext: ciphertext.toString('base64'),
+    };
+
+    return JSON.stringify(payload);
+  } catch (error) {
+    console.error('[Secure Delivery Diagnostics] Encryption failure:', {
+      stage,
+      errorName: error instanceof Error ? error.name : 'unknown',
+    });
+    throw error;
+  }
 }
 
 function decryptOrderDelivery(
