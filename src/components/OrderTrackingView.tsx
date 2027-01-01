@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Search } from 'lucide-react';
+import { Check, Copy, Search } from 'lucide-react';
 import type { DeliveryStatus, OrderRecord, PaymentMethodId } from '../types.ts';
 import {
   formatMoney,
@@ -39,11 +39,15 @@ export function OrderTrackingView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [order, setOrder] = useState<OrderRecord | null>(null);
+  const [delivery, setDelivery] = useState<{ kind: 'key' | 'instructions'; value: string } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const handleTrack = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setOrder(null);
+    setDelivery(null);
+    setCopied(false);
     setLoading(true);
     try {
       const res = await fetch('/api/orders/track', {
@@ -56,6 +60,16 @@ export function OrderTrackingView({
         setError(data?.error || t('تعذر العثور على الطلب.', 'Order not found.'));
       } else {
         setOrder(data.order);
+        if (
+          data.delivery &&
+          (data.delivery.kind === 'key' || data.delivery.kind === 'instructions') &&
+          typeof data.delivery.value === 'string' &&
+          data.delivery.value.length > 0 &&
+          data.order?.paymentStatus === 'paid' &&
+          data.order?.deliveryStatus === 'delivered'
+        ) {
+          setDelivery(data.delivery);
+        }
       }
     } catch {
       setError(
@@ -228,6 +242,43 @@ export function OrderTrackingView({
                   {formatMoney(order.totalAmount, order.currency)}
                 </span>
               </div>
+            </div>
+          )}
+
+          {delivery && (
+            <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.07] p-4 space-y-3">
+              <div>
+                <h3 className="text-[15px] font-bold text-white">
+                  {delivery.kind === 'key'
+                    ? t('مفتاح التفعيل الخاص بطلبك', 'Your activation key')
+                    : t('تعليمات الاشتراك الخاصة بطلبك', 'Your subscription instructions')}
+                </h3>
+                <p className="mt-1 text-[12px] text-[#B8BBCB]">
+                  {t('تم تأكيد الدفع والتسليم. احتفظ بهذه البيانات.', 'Payment and delivery are confirmed. Keep these details safe.')}
+                </p>
+              </div>
+              <pre dir="auto" className="whitespace-pre-wrap break-words rounded-lg border border-white/10 bg-[#05040B] p-4 text-[14px] leading-relaxed text-white font-sans select-text">
+                {delivery.value}
+              </pre>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(delivery.value);
+                    setCopied(true);
+                  } catch {
+                    setCopied(false);
+                  }
+                }}
+                className="btn-primary-lux inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg text-[13px] font-bold text-white cursor-pointer"
+              >
+                <Copy className="h-4 w-4" />
+                <span>
+                  {copied
+                    ? t('تم النسخ بنجاح', 'Copied successfully')
+                    : t('نسخ بيانات التسليم', 'Copy delivery details')}
+                </span>
+              </button>
             </div>
           )}
 

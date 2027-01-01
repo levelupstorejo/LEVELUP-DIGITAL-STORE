@@ -150,7 +150,7 @@ export function AdminDashboard({
   const [imagePreviewUrl, setImagePreviewUrl] = useState('');
   const [savingProduct, setSavingProduct] = useState(false);
 
-  // One-time zero-persistence handoff modal
+  // Encrypted order delivery modal
   const [handoffOrder, setHandoffOrder] = useState<OrderRecord | null>(null);
   const [handoffType, setHandoffType] = useState<'key' | 'instructions'>('key');
   const [handoffPayload, setHandoffPayload] = useState('');
@@ -519,7 +519,7 @@ export function AdminDashboard({
       if (!res.ok) {
         setFeedback({
           type: 'err',
-          text: data?.error || t('تعذر تجهيز رسالة التسليم.', 'Failed to prepare delivery message.'),
+          text: data?.error || t('تعذر حفظ بيانات التسليم.', 'Failed to save delivery details.'),
         });
       } else {
         setHandoffResult({
@@ -530,8 +530,8 @@ export function AdminDashboard({
         setFeedback({
           type: 'ok',
           text: t(
-            'تم تجهيز التسليم المباشر — لم يتم حفظ مفتاح التفعيل داخل قاعدة البيانات.',
-            'One-time handoff ready — the activation key was NOT stored in the database.'
+            'تم حفظ بيانات التسليم مشفّرة داخل النظام.',
+            'Delivery details were encrypted and saved securely.'
           ),
         });
         await loadAdminData();
@@ -1647,12 +1647,12 @@ export function AdminDashboard({
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-4 mb-5">
               <div>
                 <h2 className="text-[18px] font-bold text-white">
-                  {t('إرسال التفعيل للعميل (لمرة واحدة)', 'One-time customer delivery')}
+                  {t('تسليم الطلب للعميل', 'Customer order delivery')}
                 </h2>
                 <p className="text-[12px] text-[#C8CBD6] mt-0.5">
                   {t(
-                    'لا يتم تخزين مفتاح التفعيل أو أي كلمة مرور في قاعدة البيانات',
-                    'Activation keys and passwords are never stored in the database'
+                    'يتم حفظ بيانات التسليم مشفّرة، ولا تظهر للعميل إلا بعد تأكيد الدفع والتسليم.',
+                    'Delivery details are encrypted and shown to the customer only after payment and delivery are confirmed.'
                   )}
                 </p>
               </div>
@@ -1677,7 +1677,7 @@ export function AdminDashboard({
                     className="btn-titanium inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg text-[13px] font-semibold cursor-pointer"
                   >
                     <Copy className="h-4 w-4" />
-                    <span>{t('نسخ الرسالة', 'Copy message')}</span>
+                    <span>{t('نسخ التأكيد', 'Copy confirmation')}</span>
                   </button>
                   {handoffResult.whatsappUrl && (
                     <a
@@ -1722,7 +1722,7 @@ export function AdminDashboard({
                 <div>
                   <label className="block text-[12px] text-[#B8BBCB] mb-1">
                     {handoffType === 'key'
-                      ? t('مفتاح التفعيل (يُرسل مباشرة ولا يُحفظ)', 'Activation key (sent directly, never saved)')
+                      ? t('مفتاح التفعيل (يُحفظ مشفّراً ويظهر بعد التسليم)', 'Activation key (encrypted and shown after delivery)')
                       : t('تفاصيل الاشتراك', 'Subscription details')}
                   </label>
                   <textarea
@@ -1769,7 +1769,7 @@ export function AdminDashboard({
                 >
                   {handoffBusy
                     ? t('جاري التجهيز...', 'Preparing...')
-                    : t('تجهيز رسالة التسليم الآمنة', 'Prepare secure delivery message')}
+                    : t('حفظ بيانات التسليم بأمان', 'Save delivery securely')}
                 </button>
               </form>
             )}

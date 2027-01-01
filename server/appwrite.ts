@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 import type {
   ActivationStatus,
   AppwriteSchemaColumn,
@@ -12,6 +14,98 @@ import type {
 } from '../src/types.ts';
 import { PROHIBITED_SHARED_TERMS, sanitizeImageUrl } from '../src/types.ts';
 
+type EncryptedOrderDelivery = {
+  version: 1;
+  kind: 'key' | 'instructions';
+  iv: string;
+  tag: string;
+  ciphertext: string;
+};
+
+function getOrderDeliveryEncryptionKey(): Buffer {
+  const raw = (process.env.ORDER_DELIVERY_ENCRYPTION_KEY || '').trim();
+  const key = Buffer.from(raw, 'base64');
+
+  if (
+    !raw ||
+    key.length !== 32 ||
+    key.toString('base64').replace(/=+$/, '') !== raw.replace(/=+$/, '')
+  ) {
+    throw new Error('Order delivery encryption is not configured correctly.');
+  }
+
+  return key;
+}
+
+function encryptOrderDelivery(
+  kind: 'key' | 'instructions',
+  value: string
+): string {
+  const key = getOrderDeliveryEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(value, 'utf8'),
+    cipher.final(),
+  ]);
+
+  const payload: EncryptedOrderDelivery = {
+    version: 1,
+    kind,
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    ciphertext: ciphertext.toString('base64'),
+  };
+
+  return JSON.stringify(payload);
+}
+
+function decryptOrderDelivery(
+  raw: string
+): { kind: 'key' | 'instructions'; value: string } {
+  const payload = JSON.parse(raw) as EncryptedOrderDelivery;
+
+  if (
+    payload.version !== 1 ||
+    (payload.kind !== 'key' && payload.kind !== 'instructions') ||
+    typeof payload.iv !== 'string' ||
+    typeof payload.tag !== 'string' ||
+    typeof payload.ciphertext !== 'string'
+  ) {
+    throw new Error('Invalid encrypted delivery payload.');
+  }
+
+  const isCanonicalBase64 = (value: string) =>
+    /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value);
+
+  if (
+    !isCanonicalBase64(payload.iv) ||
+    !isCanonicalBase64(payload.tag) ||
+    !isCanonicalBase64(payload.ciphertext)
+  ) {
+    throw new Error('Invalid encrypted delivery encoding.');
+  }
+
+  const key = getOrderDeliveryEncryptionKey();
+  const iv = Buffer.from(payload.iv, 'base64');
+  const tag = Buffer.from(payload.tag, 'base64');
+  const ciphertext = Buffer.from(payload.ciphertext, 'base64');
+
+  if (iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) {
+    throw new Error('Invalid encrypted delivery parameters.');
+  }
+
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+
+  const value = Buffer.concat([
+    decipher.update(ciphertext),
+    decipher.final(),
+  ]).toString('utf8');
+
+  return { kind: payload.kind, value };
+}
+
 export const APPWRITE_DEFAULT_ENDPOINT = 'https://sfo.cloud.appwrite.io/v1';
 export const APPWRITE_DEFAULT_PROJECT_ID = '6b36686a0026b656ac23';
 
@@ -22,6 +116,7 @@ export interface AppwriteConfig {
   databaseId: string;
   productsTableId: string;
   ordersTableId: string;
+  orderDeliveriesTableId: string;
   storageBucketId: string;
 }
 
@@ -33,6 +128,7 @@ export function getAppwriteConfig(): AppwriteConfig {
     databaseId: (process.env.APPWRITE_DATABASE_ID || '').trim(),
     productsTableId: (process.env.APPWRITE_PRODUCTS_TABLE_ID || 'products').trim(),
     ordersTableId: (process.env.APPWRITE_ORDERS_TABLE_ID || 'orders').trim(),
+    orderDeliveriesTableId: (process.env.APPWRITE_ORDER_DELIVERIES_TABLE_ID || '').trim(),
     storageBucketId: (process.env.APPWRITE_STORAGE_BUCKET_ID || '').trim(),
   };
 }
@@ -43,6 +139,8 @@ interface DiscoveredContext {
   databaseName: string;
   productsTableId: string;
   ordersTableId: string;
+  orderDeliveriesTableId: string;
+  orderDeliveriesColumns: AppwriteSchemaColumn[];
   productsColumns: AppwriteSchemaColumn[];
   ordersColumns: AppwriteSchemaColumn[];
   storageBucketId: string;
@@ -185,6 +283,8 @@ export async function discoverAppwriteContext(force = false): Promise<Discovered
   let ordersTableId = config.ordersTableId;
   let productsColumns: AppwriteSchemaColumn[] = [];
   let ordersColumns: AppwriteSchemaColumn[] = [];
+  let orderDeliveriesTableId = config.orderDeliveriesTableId;
+  let orderDeliveriesColumns: AppwriteSchemaColumn[] = [];
 
   if (config.apiKey && apiMode === 'tablesdb') {
     const tablesRes = await appwriteFetch(`/tablesdb/${encodeURIComponent(databaseId)}/tables`, {
@@ -198,8 +298,11 @@ export async function discoverAppwriteContext(force = false): Promise<Discovered
       const ordTable =
         tables.find((t: any) => t.$id === ordersTableId) ||
         tables.find((t: any) => String(t.name || '').toLowerCase() === 'orders');
+      const deliveryTable = tables.find((t: any) => t.$id === orderDeliveriesTableId) ||
+        tables.find((t: any) => String(t.name || '').toLowerCase() === 'order deliveries');
       if (prodTable) productsTableId = String(prodTable.$id);
       if (ordTable) ordersTableId = String(ordTable.$id);
+      if (deliveryTable) orderDeliveriesTableId = String(deliveryTable.$id);
     }
 
     const [pCols, oCols] = await Promise.all([
@@ -219,6 +322,15 @@ export async function discoverAppwriteContext(force = false): Promise<Discovered
     if (oCols.ok) {
       ordersColumns = normalizeColumnList(oCols.data?.columns || oCols.data?.attributes || []);
     }
+      if (orderDeliveriesTableId) {
+        const dCols = await appwriteFetch(
+          `/tablesdb/${encodeURIComponent(databaseId)}/tables/${encodeURIComponent(orderDeliveriesTableId)}/columns`,
+          { method: 'GET' }
+        );
+        if (dCols.ok) {
+          orderDeliveriesColumns = normalizeColumnList(dCols.data?.columns || dCols.data?.attributes || []);
+        }
+      }
   } else if (config.apiKey && apiMode === 'databases') {
     const [pCols, oCols] = await Promise.all([
       appwriteFetch(
@@ -248,6 +360,8 @@ export async function discoverAppwriteContext(force = false): Promise<Discovered
     databaseName,
     productsTableId,
     ordersTableId,
+    orderDeliveriesTableId,
+    orderDeliveriesColumns,
     productsColumns,
     ordersColumns,
     storageBucketId,
@@ -1114,6 +1228,140 @@ export async function updateOrderStatus(
   return { ok: true, order: normalizeOrderRow(res.data || {}) || undefined };
 }
 
+
+export async function saveOrderDelivery(
+  orderId: string,
+  kind: 'key' | 'instructions',
+  value: string
+): Promise<{ ok: boolean; error?: string }> {
+  const ctx = await discoverAppwriteContext(true);
+  const config = getAppwriteConfig();
+
+  if (!ctx || !config.apiKey || ctx.apiMode !== 'tablesdb') {
+    return { ok: false, error: 'خدمة التسليم الآمن غير جاهزة.' };
+  }
+
+  if (
+    !ctx.orderDeliveriesTableId ||
+    !ctx.orderDeliveriesColumns.some((c) => c.key === 'order_id') ||
+    !ctx.orderDeliveriesColumns.some((c) => c.key === 'delivery_payload')
+  ) {
+    return { ok: false, error: 'مخطط جدول التسليم غير مكتمل.' };
+  }
+
+  const cleanOrderId = orderId.trim();
+  const cleanValue = value.trim();
+
+  if (!cleanOrderId || !cleanValue || cleanValue.length > 20000) {
+    return { ok: false, error: 'بيانات التسليم غير صالحة.' };
+  }
+
+  try {
+    const encrypted = encryptOrderDelivery(kind, cleanValue);
+    const query = encodeURIComponent(JSON.stringify({
+      method: 'equal',
+      attribute: 'order_id',
+      values: [cleanOrderId],
+    }));
+
+    const lookup = await appwriteFetch(
+      `${buildRowsPath(ctx, ctx.orderDeliveriesTableId)}?queries[]=${query}`,
+      { method: 'GET' }
+    );
+
+    if (!lookup.ok) {
+      return { ok: false, error: 'تعذر التحقق من سجل التسليم الحالي.' };
+    }
+
+    const rows = lookup.data?.rows || [];
+    if (!Array.isArray(rows) || rows.length > 1) {
+      return { ok: false, error: 'تعذر ضمان وجود سجل تسليم واحد للطلب.' };
+    }
+
+    const data = {
+      order_id: cleanOrderId,
+      delivery_payload: encrypted,
+    };
+
+    const existing = rows[0];
+    const result = existing?.$id
+      ? await appwriteFetch(
+          buildRowsPath(ctx, ctx.orderDeliveriesTableId, String(existing.$id)),
+          { method: 'PATCH', body: JSON.stringify({ data }) }
+        )
+      : await appwriteFetch(
+          buildRowsPath(ctx, ctx.orderDeliveriesTableId),
+          {
+            method: 'POST',
+            body: JSON.stringify({ rowId: 'unique()', data }),
+          }
+        );
+
+    if (!result.ok) {
+      return { ok: false, error: 'فشل حفظ بيانات التسليم المشفّرة.' };
+    }
+
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'تعذر تجهيز بيانات التسليم الآمن.' };
+  }
+}
+
+export async function getOrderDelivery(
+  orderId: string
+): Promise<{
+  ok: boolean;
+  delivery?: { kind: 'key' | 'instructions'; value: string };
+  error?: string;
+}> {
+  const ctx = await discoverAppwriteContext();
+  const config = getAppwriteConfig();
+
+  if (!ctx || !config.apiKey || ctx.apiMode !== 'tablesdb') {
+    return { ok: false, error: 'خدمة التسليم الآمن غير جاهزة.' };
+  }
+
+  if (
+    !ctx.orderDeliveriesTableId ||
+    !ctx.orderDeliveriesColumns.some((c) => c.key === 'order_id') ||
+    !ctx.orderDeliveriesColumns.some((c) => c.key === 'delivery_payload')
+  ) {
+    return { ok: false, error: 'مخطط جدول التسليم غير مكتمل.' };
+  }
+
+  try {
+    const query = encodeURIComponent(JSON.stringify({
+      method: 'equal',
+      attribute: 'order_id',
+      values: [orderId.trim()],
+    }));
+
+    const result = await appwriteFetch(
+      `${buildRowsPath(ctx, ctx.orderDeliveriesTableId)}?queries[]=${query}`,
+      { method: 'GET' }
+    );
+
+    if (!result.ok) {
+      return { ok: false, error: 'تعذر قراءة بيانات التسليم.' };
+    }
+
+    const rows = result.data?.rows || [];
+    if (!Array.isArray(rows) || rows.length !== 1) {
+      return { ok: false, error: 'لا توجد بيانات تسليم صالحة لهذا الطلب.' };
+    }
+
+    const payload = rows[0]?.delivery_payload;
+    if (typeof payload !== 'string' || !payload) {
+      return { ok: false, error: 'بيانات التسليم غير صالحة.' };
+    }
+
+    const delivery = decryptOrderDelivery(payload);
+    return { ok: true, delivery };
+  } catch {
+    return { ok: false, error: 'تعذر فك تشفير بيانات التسليم.' };
+  }
+}
+
 export async function trackOrderByNumberAndPhone(
   orderNumber: string,
   phone: string
@@ -1133,7 +1381,7 @@ export async function trackOrderByNumberAndPhone(
     const oPhone = o.customerPhone.replace(/\D/g, '');
     return (
       o.orderNumber.toUpperCase() === targetNum &&
-      (oPhone === targetPhone || oPhone.endsWith(targetPhone) || targetPhone.endsWith(oPhone))
+      (oPhone === targetPhone)
     );
   });
 

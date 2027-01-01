@@ -13,6 +13,8 @@ import {
   deleteStorageFile,
   getConnectionStatus,
   getOrderById,
+  getOrderDelivery,
+  saveOrderDelivery,
   listOrders,
   listProducts,
   proxyStorageFile,
@@ -36,6 +38,72 @@ import {
   formatMoney,
   sanitizeImageUrl,
 } from './src/types.ts';
+
+const orderTrackRateLimit: express.RequestHandler = async (req, res, next) => {
+  const redisUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+  const redisToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+
+  if (!redisUrl || !redisToken) {
+    res.status(503).json({ error: 'خدمة التحقق غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.' });
+    return;
+  }
+
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const ipHash = crypto.createHash('sha256').update(ip).digest('hex');
+  const redisKey = `levelup:order-track:${ipHash}`;
+
+  const script = `
+    local count = redis.call('INCR', KEYS[1])
+    if count == 1 then
+      redis.call('EXPIRE', KEYS[1], ARGV[1])
+    end
+    local ttl = redis.call('TTL', KEYS[1])
+    return {count, ttl}
+  `;
+
+  try {
+    const response = await fetch(redisUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${redisToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['EVAL', script, 1, redisKey, 900]),
+    });
+
+    if (!response.ok) {
+      throw new Error('Redis request failed');
+    }
+
+    const data = await response.json();
+    const result = data?.result;
+
+    if (
+      !Array.isArray(result) ||
+      !Number.isFinite(Number(result[0])) ||
+      !Number.isFinite(Number(result[1]))
+    ) {
+      throw new Error('Invalid Redis response');
+    }
+
+    const count = Number(result[0]);
+    const ttl = Math.max(1, Number(result[1]));
+
+    if (count > 5) {
+      res.setHeader('Retry-After', String(ttl));
+      res.status(429).json({
+        error: 'تم تجاوز عدد محاولات التحقق. يرجى المحاولة لاحقاً.',
+      });
+      return;
+    }
+
+    next();
+  } catch {
+    res.status(503).json({
+      error: 'خدمة التحقق غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+    });
+  }
+};
 
 const app = express();
 app.disable('x-powered-by');
@@ -399,7 +467,7 @@ app.post('/api/orders', async (req, res) => {
   res.status(201).json({ order: created.order });
 });
 
-app.post('/api/orders/track', async (req, res) => {
+app.post('/api/orders/track', orderTrackRateLimit, async (req, res) => {
   const { orderNumber, phone } = req.body || {};
   if (typeof orderNumber !== 'string' || typeof phone !== 'string') {
     res.status(400).json({ error: 'يرجى إدخال رقم الطلب ورقم الهاتف.' });
@@ -410,7 +478,21 @@ app.post('/api/orders/track', async (req, res) => {
     res.status(404).json({ error: result.error });
     return;
   }
-  res.json({ order: result.order });
+  const order = result.order!;
+  let delivery = null;
+
+  if (
+    order.paymentStatus === 'paid' &&
+    order.deliveryStatus === 'delivered'
+  ) {
+    const storedDelivery = await getOrderDelivery(order.id);
+    if (storedDelivery.ok && storedDelivery.delivery) {
+      delivery = storedDelivery.delivery;
+    }
+  }
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ order, delivery });
 });
 
 // Safe image proxy for Appwrite Storage files (keeps API key on server).
@@ -738,85 +820,86 @@ app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
 });
 
 /**
- * One-Time Activation Key / Instructions Handoff.
- * CRITICAL SECURITY GUARANTEE:
- * Activation keys and passwords are NEVER saved into the Appwrite database.
- * This route formats a one-time handoff message + WhatsApp link and updates
- * ONLY the safe delivery status metadata in Appwrite.
+ * Secure order delivery: encrypted at rest and released only after payment
+ * confirmation and delivered status.
  */
 app.post('/api/admin/orders/:id/handoff', requireAdmin, async (req, res) => {
-  const {
-    customerName,
-    customerPhone,
-    orderNumber,
-    totalAmount,
-    currency,
-    deliveryType,
-    payloadValue,
-    instructions,
-    markDelivered,
-  } = req.body || {};
+  const { deliveryType, payloadValue, instructions, markDelivered } = req.body || {};
+
+  if (deliveryType !== 'key' && deliveryType !== 'instructions') {
+    res.status(400).json({ error: 'نوع التسليم غير صالح.' });
+    return;
+  }
 
   if (typeof payloadValue !== 'string' || !payloadValue.trim()) {
-    if (typeof instructions !== 'string' || !instructions.trim()) {
-      res.status(400).json({ error: 'يرجى كتابة مفتاح التفعيل أو تعليمات الاشتراك قبل الإرسال.' });
+    res.status(400).json({ error: 'يرجى إدخال مفتاح التفعيل أو تفاصيل الاشتراك.' });
+    return;
+  }
+
+  if (instructions !== undefined && typeof instructions !== 'string') {
+    res.status(400).json({ error: 'صيغة التعليمات الإضافية غير صالحة.' });
+    return;
+  }
+
+  const existingOrder = await getOrderById(req.params.id);
+  if (!existingOrder) {
+    res.status(404).json({ error: 'الطلب غير موجود.' });
+    return;
+  }
+
+  if (existingOrder.paymentStatus !== 'paid') {
+    res.status(409).json({ error: 'لا يمكن تسليم الطلب قبل تأكيد استلام كامل المبلغ.' });
+    return;
+  }
+
+  const cleanPayload = payloadValue.trim();
+  const cleanInstructions = typeof instructions === 'string' ? instructions.trim() : '';
+  const secureValue = cleanInstructions
+    ? `${cleanPayload}\n\nتعليمات إضافية:\n${cleanInstructions}`
+    : cleanPayload;
+
+  const saved = await saveOrderDelivery(
+    existingOrder.id,
+    deliveryType,
+    secureValue
+  );
+
+  if (!saved.ok) {
+    res.status(503).json({ error: saved.error || 'تعذر حفظ بيانات التسليم بأمان.' });
+    return;
+  }
+
+  const safeStatusNote = deliveryType === 'key'
+    ? 'تم حفظ مفتاح التفعيل مشفّراً، ويظهر للعميل بعد تأكيد التسليم.'
+    : 'تم حفظ تعليمات الاشتراك مشفّرة، وتظهر للعميل بعد تأكيد التسليم.';
+
+  if (markDelivered === true) {
+    const updated = await updateOrderStatus(req.params.id, {
+      deliveryStatus: 'delivered',
+      adminNote: safeStatusNote,
+    });
+
+    if (!updated.ok) {
+      res.status(503).json({
+        error: 'تم حفظ بيانات التسليم مشفّرة، لكن تعذر تحديث حالة الطلب. أعد المحاولة من لوحة الإدارة.',
+        deliverySaved: true,
+        delivered: false,
+      });
       return;
     }
   }
 
-  const existingOrder = await getOrderById(req.params.id);
-  if (existingOrder?.paymentStatus === 'rejected') {
-    res.status(409).json({
-      error: 'لا يمكن إرسال التفعيل لطلب تم رفض دفعه.',
-    });
-    return;
-  }
-  if (existingOrder?.paymentMethod === 'cliq' && existingOrder.paymentStatus !== 'paid') {
-    res.status(409).json({
-      error: 'يرجى تأكيد استلام الدفع عبر CliQ أولاً قبل إرسال التفعيل.',
-    });
-    return;
-  }
-
-  const lines = [
-    `مرحباً ${String(customerName || 'عميلنا العزيز')}،`,
-    `شكراً لتسوقك من LEVEL UP STORE.`,
-    `رقم الطلب: ${String(orderNumber || '')}`,
-    totalAmount ? `إجمالي الطلب: ${formatMoney(Number(totalAmount), String(currency || 'USD'))}` : '',
-    '',
-    deliveryType === 'key'
-      ? `مفتاح التفعيل الرسمي الخاص بك:\n${String(payloadValue || '').trim()}`
-      : `تفاصيل التفعيل:\n${String(payloadValue || '').trim()}`,
-    instructions ? `\nتعليمات التفعيل:\n${String(instructions).trim()}` : '',
-    '',
-    `ملاحظة أمنية: هذا المفتاح/التوجيه مرسل لمرة واحدة ولم يتم تخزينه في قاعدة بيانات المتجر.`,
-  ].filter(Boolean);
-
-  const handoffMessage = lines.join('\n');
-  const digitsOnly = String(customerPhone || '').replace(/\D/g, '');
-  const whatsappUrl = digitsOnly
-    ? `https://wa.me/${digitsOnly}?text=${encodeURIComponent(handoffMessage)}`
-    : null;
-
-  // Store ONLY non-sensitive delivery status metadata in Appwrite.
-  const safeStatusNote =
-    deliveryType === 'key'
-      ? 'تم إرسال مفتاح التفعيل للعميل بشكل مباشر (لم يتم حفظ المفتاح في قاعدة البيانات).'
-      : 'تم إرسال تعليمات التفعيل للعميل بشكل مباشر.';
-
-  if (markDelivered) {
-    await updateOrderStatus(req.params.id, {
-      deliveryStatus: 'delivered',
-      adminNote: safeStatusNote,
-    });
-  }
-
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
-    handoffMessage,
-    whatsappUrl,
+    handoffMessage: markDelivered === true
+      ? 'تم حفظ بيانات التسليم مشفّرة وتحديث الطلب كمُسلّم. سيجد العميل بياناته في صفحة طلباتي بعد التحقق.'
+      : 'تم حفظ بيانات التسليم مشفّرة. لن تظهر للعميل حتى يتم تحديث حالة الطلب إلى مُسلّم.',
+    whatsappUrl: null,
     safeStatusNote,
-    persistedSecrets: false,
+    persistedSecrets: true,
+    deliverySaved: true,
+    delivered: markDelivered === true,
   });
 });
 
