@@ -23,6 +23,8 @@ import {
   updateOrderStatus,
   updateProduct,
   uploadProductImage,
+  readCategoryImagesMapFromAppwrite,
+  writeCategoryImagesMapToAppwrite,
   verifyAppwriteAdminLogin,
 } from './server/appwrite.ts';
 import type {
@@ -229,7 +231,7 @@ const upload = multer({
 });
 
 const ALLOWED_CATEGORY_IDS = new Set<string>(STORE_CATEGORIES.map((c) => c.id));
-const CATEGORY_IMAGES_FILE = path.resolve(process.cwd(), 'data', 'category-images.json');
+
 
 function isValidImageBuffer(buffer: Buffer, mimeType: string): boolean {
   if (!buffer || buffer.length < 12) return false;
@@ -260,41 +262,6 @@ function parseMediaProxyUrl(url: string): { bucketId: string; fileId: string } |
     bucketId: decodeURIComponent(match[1]),
     fileId: decodeURIComponent(match[2]),
   };
-}
-
-function readCategoryImagesMap(): Partial<Record<StoreCategoryId, string>> {
-  try {
-    if (!fs.existsSync(CATEGORY_IMAGES_FILE)) return {};
-    const raw = fs.readFileSync(CATEGORY_IMAGES_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
-    const clean: Partial<Record<StoreCategoryId, string>> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (!ALLOWED_CATEGORY_IDS.has(key)) continue;
-      const safeUrl = sanitizeImageUrl(value);
-      if (safeUrl) {
-        clean[key as StoreCategoryId] = safeUrl;
-      }
-    }
-    return clean;
-  } catch {
-    return {};
-  }
-}
-
-function writeCategoryImagesMap(map: Partial<Record<StoreCategoryId, string>>): boolean {
-  try {
-    const dir = path.dirname(CATEGORY_IMAGES_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    const tmpFile = `${CATEGORY_IMAGES_FILE}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(map, null, 2), 'utf8');
-    fs.renameSync(tmpFile, CATEGORY_IMAGES_FILE);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function generateOrderNumber(): string {
@@ -329,7 +296,7 @@ app.get('/api/products', async (_req, res) => {
 app.get('/api/category-images', async (_req, res) => {
   const status = await getConnectionStatus();
   res.json({
-    images: readCategoryImagesMap(),
+    images: await readCategoryImagesMapFromAppwrite(),
     storageReady: status.storageReady,
   });
 });
@@ -720,7 +687,7 @@ app.post('/api/admin/category-images/:categoryId', requireAdmin, (req, res) => {
       return;
     }
 
-    const currentMap = readCategoryImagesMap();
+    const currentMap = await readCategoryImagesMapFromAppwrite();
     const oldUrl = currentMap[categoryId as StoreCategoryId];
 
     // Upload to Appwrite Storage first; never delete old image before upload + save succeed.
@@ -739,7 +706,7 @@ app.post('/api/admin/category-images/:categoryId', requireAdmin, (req, res) => {
       [categoryId as StoreCategoryId]: uploaded.url,
     };
 
-    const saved = writeCategoryImagesMap(nextMap);
+    const saved = await writeCategoryImagesMapToAppwrite(nextMap);
     if (!saved) {
       // Best-effort cleanup of newly uploaded orphaned file if mapping save failed.
       if (uploaded.bucketId && uploaded.fileId) {

@@ -12,7 +12,7 @@ import type {
   Product,
   StoreCategoryId,
 } from '../src/types.ts';
-import { PROHIBITED_SHARED_TERMS, sanitizeImageUrl } from '../src/types.ts';
+import { PROHIBITED_SHARED_TERMS, sanitizeImageUrl, STORE_CATEGORIES } from '../src/types.ts';
 
 type EncryptedOrderDelivery = {
   version: 1;
@@ -436,6 +436,97 @@ export async function getConnectionStatus(): Promise<ConnectionStatus> {
       ? undefined
       : probe.data?.message || `Appwrite returned status ${probe.status}`,
   };
+}
+
+
+const CATEGORY_SETTINGS_TABLE_ID = '6b37f2b000169bcaccb9';
+const CATEGORY_SETTINGS_KEY = 'category_images';
+
+export async function readCategoryImagesMapFromAppwrite(): Promise<Partial<Record<StoreCategoryId, string>>> {
+  const ctx = await discoverAppwriteContext();
+  const config = getAppwriteConfig();
+  if (!ctx || !config.apiKey) return {};
+
+  const query = JSON.stringify({
+    method: 'equal',
+    attribute: 'setting_key',
+    values: [CATEGORY_SETTINGS_KEY],
+  });
+
+  const result = await appwriteFetch(
+    `${buildRowsPath(ctx, CATEGORY_SETTINGS_TABLE_ID)}?queries[]=${encodeURIComponent(query)}`
+  );
+
+  if (!result.ok || !Array.isArray(result.data?.rows)) return {};
+
+  const row = result.data.rows[0];
+  if (!row || typeof row.setting_value !== 'string') return {};
+
+  try {
+    const parsed = JSON.parse(row.setting_value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+
+    const clean: Partial<Record<StoreCategoryId, string>> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!STORE_CATEGORIES.some((category) => category.id === key)) continue;
+      const safe = sanitizeImageUrl(value);
+      if (safe) clean[key as StoreCategoryId] = safe;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export async function writeCategoryImagesMapToAppwrite(
+  map: Partial<Record<StoreCategoryId, string>>
+): Promise<boolean> {
+  const ctx = await discoverAppwriteContext();
+  const config = getAppwriteConfig();
+  if (!ctx || !config.apiKey) return false;
+
+  const clean: Partial<Record<StoreCategoryId, string>> = {};
+  for (const [key, value] of Object.entries(map)) {
+    if (!STORE_CATEGORIES.some((category) => category.id === key)) continue;
+    const safe = sanitizeImageUrl(value);
+    if (safe) clean[key as StoreCategoryId] = safe;
+  }
+
+  const query = JSON.stringify({
+    method: 'equal',
+    attribute: 'setting_key',
+    values: [CATEGORY_SETTINGS_KEY],
+  });
+
+  const list = await appwriteFetch(
+    `${buildRowsPath(ctx, CATEGORY_SETTINGS_TABLE_ID)}?queries[]=${encodeURIComponent(query)}`
+  );
+  if (!list.ok) return false;
+
+  const data = {
+    setting_key: CATEGORY_SETTINGS_KEY,
+    setting_value: JSON.stringify(clean),
+  };
+  const existing = Array.isArray(list.data?.rows) ? list.data.rows[0] : null;
+
+  const saved = existing?.$id
+    ? await appwriteFetch(
+        buildRowsPath(ctx, CATEGORY_SETTINGS_TABLE_ID, String(existing.$id)),
+        { method: 'PATCH', body: JSON.stringify({ data }) }
+      )
+    : await appwriteFetch(
+        buildRowsPath(ctx, CATEGORY_SETTINGS_TABLE_ID),
+        {
+          method: 'POST',
+          body: JSON.stringify(
+            ctx.apiMode === 'tablesdb'
+              ? { rowId: 'unique()', data }
+              : { documentId: 'unique()', data }
+          ),
+        }
+      );
+
+  return saved.ok;
 }
 
 function buildRowsPath(ctx: DiscoveredContext, tableId: string, rowId?: string): string {
