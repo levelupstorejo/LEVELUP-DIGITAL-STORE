@@ -407,8 +407,11 @@ export function AdminDashboard({
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: 'err', text: data?.error || t('فشل حفظ المنتج.', 'Failed to save product.') });
+      if (!res.ok || (!form.id && !data?.product)) {
+        setFeedback({
+          type: 'err',
+          text: data?.error || t('لم يتم تأكيد إضافة المنتج. لم يتم إغلاق النافذة.', 'Product creation could not be confirmed.')
+        });
       } else {
         setFeedback({
           type: 'ok',

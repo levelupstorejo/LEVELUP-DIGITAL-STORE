@@ -796,6 +796,21 @@ export async function createProduct(input: Partial<Product>): Promise<{ ok: bool
   }
 
   const data = buildProductPayload(ctx.productsColumns, input);
+  const nameColumn = ctx.productsColumns.find((col) =>
+    ['name', 'title', 'productname', 'product_name'].includes(col.key.toLowerCase())
+  );
+
+  if (!nameColumn || !String(data[nameColumn.key] || '').trim()) {
+    return {
+      ok: false,
+      error: 'تعذر حفظ المنتج: لم يتم العثور على عمود اسم المنتج المطابق في قاعدة البيانات.'
+    };
+  }
+
+  if (Object.keys(data).length === 0) {
+    return { ok: false, error: 'بيانات المنتج فارغة، لم يتم إرسال الطلب.' };
+  }
+
   const res = await appwriteFetch(buildRowsPath(ctx, ctx.productsTableId), {
     method: 'POST',
     body: JSON.stringify(
@@ -809,7 +824,13 @@ export async function createProduct(input: Partial<Product>): Promise<{ ok: bool
     return { ok: false, error: res.data?.message || `فشل إنشاء المنتج (HTTP ${res.status})` };
   }
   const normalized = normalizeProductRow(res.data || {});
-  return { ok: true, product: normalized || undefined };
+  if (!normalized) {
+    return {
+      ok: false,
+      error: 'وصل رد من Appwrite لكن تعذر تأكيد إنشاء المنتج. تحقق من قاعدة البيانات.'
+    };
+  }
+  return { ok: true, product: normalized };
 }
 
 export async function updateProduct(
