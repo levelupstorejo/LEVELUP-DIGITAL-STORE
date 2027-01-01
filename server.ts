@@ -486,7 +486,12 @@ app.post('/api/orders/track', orderTrackRateLimit, async (req, res) => {
     order.deliveryStatus === 'delivered'
   ) {
     const storedDelivery = await getOrderDelivery(order.id);
-    if (storedDelivery.ok && storedDelivery.delivery) {
+    if (!storedDelivery.ok) {
+      console.error('[Secure Delivery] Read failed:', storedDelivery.error);
+    } else if (!storedDelivery.delivery) {
+      console.error('[Secure Delivery] No delivery returned.');
+    } else {
+      console.info('[Secure Delivery] Delivery read successfully.');
       delivery = storedDelivery.delivery;
     }
   }
