@@ -75,7 +75,14 @@ export default function App() {
       const res = await fetch(apiUrl('/api/category-images'));
       const data = await res.json();
       if (data && data.images && typeof data.images === 'object') {
-        setCategoryImages(data.images);
+        setCategoryImages(
+          Object.fromEntries(
+            Object.entries(data.images).map(([key, value]) => [
+              key,
+              typeof value === 'string' ? resolveMediaUrl(value) : value,
+            ])
+          )
+        );
       }
     } catch {
       // Keep default bundled category images silently on fetch error.
