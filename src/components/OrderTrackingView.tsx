@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Search } from 'lucide-react';
+import { Check, Copy, Search, Eye, EyeOff } from 'lucide-react';
 import type { DeliveryStatus, OrderRecord, PaymentMethodId } from '../types.ts';
 import {
   formatMoney,
@@ -41,6 +41,7 @@ export function OrderTrackingView({
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [delivery, setDelivery] = useState<{ kind: 'key' | 'instructions'; value: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showDeliveryKey, setShowDeliveryKey] = useState(false);
 
   const handleTrack = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,6 +49,7 @@ export function OrderTrackingView({
     setOrder(null);
     setDelivery(null);
     setCopied(false);
+    setShowDeliveryKey(false);
     setLoading(true);
     try {
       const res = await fetch('/api/orders/track', {
@@ -257,9 +259,32 @@ export function OrderTrackingView({
                   {t('تم تأكيد الدفع والتسليم. احتفظ بهذه البيانات.', 'Payment and delivery are confirmed. Keep these details safe.')}
                 </p>
               </div>
-              <pre dir="auto" className="whitespace-pre-wrap break-words rounded-lg border border-white/10 bg-[#05040B] p-4 text-[14px] leading-relaxed text-white font-sans select-text">
-                {delivery.value}
+              {delivery.kind === 'key' && (
+                <button
+                  type="button"
+                  onClick={() => setShowDeliveryKey((current) => !current)}
+                  className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#C4B5FD] cursor-pointer"
+                >
+                  {showDeliveryKey ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                  {showDeliveryKey
+                    ? t('إخفاء مفتاح التفعيل', 'Hide activation key')
+                    : t('إظهار مفتاح التفعيل', 'Show activation key')}
+                </button>
+              )}
+
+              <pre
+                dir="auto"
+                className="whitespace-pre-wrap break-words rounded-lg border border-white/10 bg-[#05040B] p-4 text-[14px] leading-relaxed text-white font-sans select-text"
+              >
+                {delivery.kind === 'key' && !showDeliveryKey
+                  ? '••••• ••••• ••••• ••••• •••••'
+                  : delivery.value}
               </pre>
+
               <button
                 type="button"
                 onClick={async () => {
@@ -276,7 +301,9 @@ export function OrderTrackingView({
                 <span>
                   {copied
                     ? t('تم النسخ بنجاح', 'Copied successfully')
-                    : t('نسخ بيانات التسليم', 'Copy delivery details')}
+                    : delivery.kind === 'key'
+                      ? t('نسخ مفتاح التفعيل', 'Copy activation key')
+                      : t('نسخ تعليمات الاشتراك', 'Copy subscription instructions')}
                 </span>
               </button>
             </div>
