@@ -1269,6 +1269,12 @@ export async function saveOrderDelivery(
       { method: 'GET' }
     );
 
+    console.info('[Secure Delivery Diagnostics] Save lookup:', {
+      ok: lookup.ok,
+      status: lookup.status,
+      rowsCount: Array.isArray(lookup.data?.rows) ? lookup.data.rows.length : -1,
+    });
+
     if (!lookup.ok) {
       return { ok: false, error: 'تعذر التحقق من سجل التسليم الحالي.' };
     }
@@ -1297,12 +1303,20 @@ export async function saveOrderDelivery(
           }
         );
 
+    console.info('[Secure Delivery Diagnostics] Save write:', {
+      ok: result.ok,
+      status: result.status,
+      updatedExisting: Boolean(existing?.$id),
+    });
+
     if (!result.ok) {
       return { ok: false, error: 'فشل حفظ بيانات التسليم المشفّرة.' };
     }
 
+    console.info('[Secure Delivery Diagnostics] Save completed.');
     return { ok: true };
-  } catch {
+  } catch (error) {
+    console.error('[Secure Delivery Diagnostics] Save exception:', error instanceof Error ? error.name : 'unknown');
     return { ok: false, error: 'تعذر تجهيز بيانات التسليم الآمن.' };
   }
 }
@@ -1341,6 +1355,12 @@ export async function getOrderDelivery(
       { method: 'GET' }
     );
 
+    console.info('[Secure Delivery Diagnostics] Read lookup:', {
+      ok: result.ok,
+      status: result.status,
+      rowsCount: Array.isArray(result.data?.rows) ? result.data.rows.length : -1,
+    });
+
     if (!result.ok) {
       return { ok: false, error: 'تعذر قراءة بيانات التسليم.' };
     }
@@ -1352,29 +1372,48 @@ export async function getOrderDelivery(
         buildRowsPath(ctx, ctx.orderDeliveriesTableId),
         { method: 'GET' }
       );
-      if (allRowsResult.ok) {
-        const allRows = allRowsResult.data?.rows || [];
-        if (Array.isArray(allRows)) {
-          rows = allRows.filter(
+      const allRows = allRowsResult.data?.rows || [];
+      const matchingRows = Array.isArray(allRows)
+        ? allRows.filter(
             (row: Record<string, any>) =>
               String(row.order_id || '').trim() === orderId.trim()
-          );
-        }
-      }
+          )
+        : [];
+
+      console.info('[Secure Delivery Diagnostics] Read fallback:', {
+        ok: allRowsResult.ok,
+        status: allRowsResult.status,
+        totalRows: Array.isArray(allRows) ? allRows.length : -1,
+        matchingRows: matchingRows.length,
+      });
+
+      if (allRowsResult.ok) rows = matchingRows;
     }
+
+    console.info('[Secure Delivery Diagnostics] Read rows after lookup:', {
+      rowsCount: Array.isArray(rows) ? rows.length : -1,
+    });
 
     if (!Array.isArray(rows) || rows.length !== 1) {
       return { ok: false, error: 'لا توجد بيانات تسليم صالحة لهذا الطلب.' };
     }
 
     const payload = rows[0]?.delivery_payload;
+    console.info('[Secure Delivery Diagnostics] Payload present:', {
+      present: typeof payload === 'string' && payload.length > 0,
+    });
+
     if (typeof payload !== 'string' || !payload) {
       return { ok: false, error: 'بيانات التسليم غير صالحة.' };
     }
 
     const delivery = decryptOrderDelivery(payload);
+    console.info('[Secure Delivery Diagnostics] Decryption succeeded:', {
+      kind: delivery.kind,
+    });
     return { ok: true, delivery };
-  } catch {
+  } catch (error) {
+    console.error('[Secure Delivery Diagnostics] Read/decrypt exception:', error instanceof Error ? error.name : 'unknown');
     return { ok: false, error: 'تعذر فك تشفير بيانات التسليم.' };
   }
 }
