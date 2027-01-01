@@ -1314,7 +1314,7 @@ export async function getOrderDelivery(
   delivery?: { kind: 'key' | 'instructions'; value: string };
   error?: string;
 }> {
-  const ctx = await discoverAppwriteContext();
+  const ctx = await discoverAppwriteContext(true);
   const config = getAppwriteConfig();
 
   if (!ctx || !config.apiKey || ctx.apiMode !== 'tablesdb') {
