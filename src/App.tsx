@@ -1,4 +1,4 @@
-import { apiUrl } from './api.ts';
+import { apiUrl, resolveMediaUrl } from './api.ts';
 import { useCallback, useEffect, useState } from 'react';
 import type {
   CartItem,
@@ -52,7 +52,15 @@ export default function App() {
       const data = await res.json();
       setConnected(Boolean(data.connected));
       setConnectionError(data.error);
-      setProducts(Array.isArray(data.products) ? data.products : []);
+      setProducts(
+        Array.isArray(data.products)
+          ? data.products.map((product: Product) => ({
+              ...product,
+              imageUrl: resolveMediaUrl(product.imageUrl),
+              galleryImages: (product.galleryImages || []).map(resolveMediaUrl),
+            }))
+          : []
+      );
     } catch {
       setConnected(false);
       setConnectionError('تعذر الاتصال بخادم المتجر.');

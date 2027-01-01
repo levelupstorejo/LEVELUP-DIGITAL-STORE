@@ -6,3 +6,13 @@ const API_BASE_URL = (
 export function apiUrl(path: string): string {
   return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
 }
+
+export function resolveMediaUrl(path: string): string {
+  if (!path) return path;
+  if (/^https?:\/\//i.test(path) || path.startsWith('data:') || path.startsWith('blob:')) {
+    return path;
+  }
+  return path.startsWith('/api/')
+    ? apiUrl(path)
+    : path;
+}
