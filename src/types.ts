@@ -136,7 +136,7 @@ export interface ConnectionStatus {
   errorMessage?: string;
 }
 
-const OFFICIAL_ASSET_BASE = `${import.meta.env.BASE_URL}src/assets/images/`;
+const OFFICIAL_ASSET_BASE = 'src/assets/images/';
 
 export const OFFICIAL_ASSETS = {
   proGamerHero: `${OFFICIAL_ASSET_BASE}pro_gamer_l_hero_1798749457891.jpg`,
