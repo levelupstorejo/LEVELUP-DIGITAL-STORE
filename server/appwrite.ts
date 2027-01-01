@@ -1256,8 +1256,12 @@ export async function saveOrderDelivery(
     return { ok: false, error: 'بيانات التسليم غير صالحة.' };
   }
 
+  let diagnosticStage = 'encryption';
+
   try {
     const encrypted = encryptOrderDelivery(kind, cleanValue);
+    diagnosticStage = 'lookup';
+
     const query = encodeURIComponent(JSON.stringify({
       method: 'equal',
       attribute: 'order_id',
@@ -1283,6 +1287,8 @@ export async function saveOrderDelivery(
     if (!Array.isArray(rows) || rows.length > 1) {
       return { ok: false, error: 'تعذر ضمان وجود سجل تسليم واحد للطلب.' };
     }
+
+    diagnosticStage = 'write';
 
     const data = {
       order_id: cleanOrderId,
@@ -1316,7 +1322,10 @@ export async function saveOrderDelivery(
     console.info('[Secure Delivery Diagnostics] Save completed.');
     return { ok: true };
   } catch (error) {
-    console.error('[Secure Delivery Diagnostics] Save exception:', error instanceof Error ? error.name : 'unknown');
+    console.error('[Secure Delivery Diagnostics] Save exception:', {
+      stage: diagnosticStage,
+      errorName: error instanceof Error ? error.name : 'unknown',
+    });
     return { ok: false, error: 'تعذر تجهيز بيانات التسليم الآمن.' };
   }
 }
