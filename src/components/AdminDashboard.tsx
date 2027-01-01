@@ -12,6 +12,7 @@ import {
   Layers,
   Lock,
   LogOut,
+  MessageCircle,
   Package,
   Pencil,
   Plus,
@@ -1285,6 +1286,33 @@ export function AdminDashboard({
                               </select>
                             </td>
                             <td className="p-4">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const rawPhone = ord.customerPhone.trim();
+                                  let phone = rawPhone.replace(/\\D/g, '');
+                                  if (rawPhone.startsWith('00')) phone = phone.slice(2);
+                                  else if (rawPhone.startsWith('+')) phone = rawPhone.replace(/\\D/g, '');
+                                  else if (phone.startsWith('0')) phone = '962' + phone.slice(1);
+                                  else if (phone.length === 9) phone = '962' + phone;
+
+                                  const message = `مرحباً ${ord.customerName} 👋
+تم استلام طلبك بنجاح لدى LEVEL UP STORE 🎮
+رقم طلبك: ${ord.orderNumber}
+احتفظ بالرقم لمتابعة حالة طلبك.
+شكراً لثقتك فينا ❤️`;
+
+                                  window.open(
+                                    `https://wa.me/${phone}?text=${encodeURIComponent(message)}`,
+                                    '_blank',
+                                    'noopener,noreferrer'
+                                  );
+                                }}
+                                className="mb-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-green-500/35 bg-green-500/10 px-3 text-[12px] font-semibold text-green-300 hover:bg-green-500/20 cursor-pointer whitespace-nowrap"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                <span>{t('إرسال واتساب', 'Send WhatsApp')}</span>
+                              </button>
                               <button
                                 type="button"
                                 disabled={isPaymentBlocked}
