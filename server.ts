@@ -10,6 +10,7 @@ import {
   createOrder,
   createProduct,
   deleteProduct,
+  deleteOrder,
   deleteStorageFile,
   getConnectionStatus,
   getOrderById,
@@ -843,6 +844,15 @@ app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
     return;
   }
   res.json({ order: updated.order });
+});
+
+app.delete('/api/admin/orders/:id', requireAdmin, async (req, res) => {
+  const result = await deleteOrder(req.params.id);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json({ ok: true });
 });
 
 /**

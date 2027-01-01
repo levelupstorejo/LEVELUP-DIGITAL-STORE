@@ -143,6 +143,7 @@ export function AdminDashboard({
   const [orderQuery, setOrderQuery] = useState('');
   const [orderDeliveryFilter, setOrderDeliveryFilter] = useState<'all' | DeliveryStatus>('all');
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
 
   // Product modal
   const [productModalOpen, setProductModalOpen] = useState(false);
@@ -490,6 +491,44 @@ export function AdminDashboard({
       setFeedback({ type: 'err', text: t('تعذر الاتصال بالخادم.', 'Could not reach server.') });
     } finally {
       setBusyOrderId(null);
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string, orderNumber: string) => {
+    const confirmed = window.confirm(
+      t(
+        `تأكيد الحذف النهائي للطلب ${orderNumber}؟ سيتم حذف بيانات التسليم المرتبطة به أيضاً، ولا يمكن التراجع عن العملية.`,
+        `Permanently delete order ${orderNumber} and its secure delivery data? This cannot be undone.`
+      )
+    );
+    if (!confirmed) return;
+
+    setFeedback(null);
+    setDeletingOrderId(orderId);
+    try {
+      const res = await authFetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({
+          type: 'err',
+          text: data?.error || t('تعذر حذف الطلب.', 'Could not delete order.'),
+        });
+      } else {
+        setFeedback({
+          type: 'ok',
+          text: t('تم حذف الطلب وبيانات التسليم المرتبطة به نهائياً.', 'Order and related delivery data permanently deleted.'),
+        });
+        await loadAdminData();
+      }
+    } catch {
+      setFeedback({
+        type: 'err',
+        text: t('تعذر الاتصال بالخادم.', 'Could not reach server.'),
+      });
+    } finally {
+      setDeletingOrderId(null);
     }
   };
 
@@ -1260,6 +1299,16 @@ export function AdminDashboard({
                               >
                                 <KeyRound className="h-3.5 w-3.5" />
                                 <span>{t('إرسال التفعيل', 'Send activation')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingOrderId === ord.id || busyOrderId === ord.id}
+                                onClick={() => handleDeleteOrder(ord.id, ord.orderNumber)}
+                                title={t('حذف الطلب نهائياً', 'Permanently delete order')}
+                                className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-950/30 px-3 text-[12px] font-semibold text-red-300 hover:border-red-400 hover:text-red-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>{deletingOrderId === ord.id ? t('جارٍ الحذف...', 'Deleting...') : t('حذف نهائي', 'Delete permanently')}</span>
                               </button>
                             </td>
                           </tr>

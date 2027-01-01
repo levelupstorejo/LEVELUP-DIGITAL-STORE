@@ -1013,6 +1013,91 @@ export async function deleteProduct(id: string): Promise<{ ok: boolean; error?: 
   return { ok: true };
 }
 
+export async function deleteOrder(id: string): Promise<{ ok: boolean; error?: string }> {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return { ok: false, error: 'رقم الطلب غير صالح.' };
+
+  const ctx = await discoverAppwriteContext(true);
+  if (!ctx) return { ok: false, error: 'قاعدة البيانات Appwrite غير متصلة.' };
+
+  const existingOrder = await getOrderById(cleanId);
+  if (!existingOrder) return { ok: false, error: 'الطلب غير موجود أو تعذر التحقق منه.' };
+
+  // Fail closed: never delete an order if secure-delivery storage cannot be checked.
+  if (
+    ctx.apiMode !== 'tablesdb' ||
+    !ctx.orderDeliveriesTableId ||
+    !ctx.orderDeliveriesColumns.some((c) => c.key === 'order_id') ||
+    !ctx.orderDeliveriesColumns.some((c) => c.key === 'delivery_payload')
+  ) {
+    return { ok: false, error: 'تعذر التحقق من جدول بيانات التسليم؛ لم يتم حذف الطلب.' };
+  }
+
+  const query = encodeURIComponent(JSON.stringify({
+    method: 'equal',
+    attribute: 'order_id',
+    values: [cleanId],
+  }));
+
+  const lookup = await appwriteFetch(
+    `${buildRowsPath(ctx, ctx.orderDeliveriesTableId)}?queries[]=${query}`,
+    { method: 'GET' }
+  );
+
+  if (!lookup.ok || !Array.isArray(lookup.data?.rows)) {
+    return { ok: false, error: 'تعذر التحقق من بيانات التسليم؛ لم يتم حذف الطلب.' };
+  }
+
+  let deliveryRows = lookup.data.rows;
+
+  // Match the existing read-path fallback when the indexed lookup returns no rows.
+  if (deliveryRows.length === 0) {
+    const allRowsResult = await appwriteFetch(
+      buildRowsPath(ctx, ctx.orderDeliveriesTableId),
+      { method: 'GET' }
+    );
+    if (!allRowsResult.ok || !Array.isArray(allRowsResult.data?.rows)) {
+      return { ok: false, error: 'تعذر فحص سجلات التسليم؛ لم يتم حذف الطلب.' };
+    }
+    deliveryRows = allRowsResult.data.rows.filter(
+      (row: Record<string, any>) => String(row.order_id || '').trim() === cleanId
+    );
+  }
+
+  for (const row of deliveryRows) {
+    if (!row?.$id) {
+      return { ok: false, error: 'يوجد سجل تسليم بمعرّف غير صالح؛ لم يتم حذف الطلب.' };
+    }
+  }
+
+  for (const row of deliveryRows) {
+    const deletedDelivery = await appwriteFetch(
+      buildRowsPath(ctx, ctx.orderDeliveriesTableId, String(row.$id)),
+      { method: 'DELETE' }
+    );
+    if (!deletedDelivery.ok) {
+      return {
+        ok: false,
+        error: 'تعذر حذف أحد سجلات التسليم؛ لم يتم حذف الطلب. يرجى مراجعة السجلات قبل إعادة المحاولة.',
+      };
+    }
+  }
+
+  const deletedOrder = await appwriteFetch(
+    buildRowsPath(ctx, ctx.ordersTableId, cleanId),
+    { method: 'DELETE' }
+  );
+
+  if (!deletedOrder.ok) {
+    return {
+      ok: false,
+      error: 'حُذفت بيانات التسليم لكن تعذر حذف الطلب نفسه. يرجى مراجعة الطلب قبل إعادة المحاولة.',
+    };
+  }
+
+  return { ok: true };
+}
+
 function buildProductPayload(columns: AppwriteSchemaColumn[], input: Partial<Product>): Record<string, any> {
   const safeImage = input.imageUrl !== undefined ? sanitizeImageUrl(input.imageUrl) : undefined;
   const opts = Array.isArray(input.fulfillmentOptions) ? input.fulfillmentOptions : undefined;
