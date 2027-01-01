@@ -65,7 +65,7 @@ export function CartDrawer({
 
   if (!open) return null;
 
-  const currency = items[0]?.currency || 'USD';
+  const currency = items[0]?.currency || 'JOD';
   const originalSubtotal = items.reduce(
     (acc, it) => acc + it.originalPrice * it.quantity,
     0

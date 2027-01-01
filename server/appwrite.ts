@@ -540,7 +540,7 @@ export function normalizeProductRow(row: Record<string, any>): Product | null {
     ),
     originalPrice,
     discountPrice,
-    currency: String(pickValue(row, ['currency', 'currencyCode']) || 'USD').toUpperCase(),
+    currency: String(pickValue(row, ['currency', 'currencyCode']) || 'JOD').toUpperCase(),
     stock,
     inStock,
     imageUrl: sanitizeImageUrl(rawImage),
@@ -657,7 +657,7 @@ export function normalizeOrderRow(row: Record<string, any>): OrderRecord | null 
       pickValue(row, ['totalAmount', 'total_amount', 'total_price', 'total', 'amount', 'price']),
       0
     ),
-    currency: String(row.currency || details.currency || 'USD').toUpperCase(),
+    currency: String(row.currency || details.currency || 'JOD').toUpperCase(),
     paymentMethod: pickValue(row, ['paymentMethod', 'payment_method'])
       ? String(pickValue(row, ['paymentMethod', 'payment_method']))
       : undefined,
@@ -796,6 +796,15 @@ export async function createProduct(input: Partial<Product>): Promise<{ ok: bool
   }
 
   const data = buildProductPayload(ctx.productsColumns, input);
+
+  // Appwrite requires sort_order when creating a product.
+  const sortOrderColumn = ctx.productsColumns.find(
+    (col) => col.key.toLowerCase() === 'sort_order'
+  );
+  if (sortOrderColumn?.required && data[sortOrderColumn.key] === undefined) {
+    data[sortOrderColumn.key] = 0;
+  }
+
   const nameColumn = ctx.productsColumns.find((col) =>
     ['name', 'title', 'productname', 'product_name'].includes(col.key.toLowerCase())
   );
@@ -895,7 +904,7 @@ function buildProductPayload(columns: AppwriteSchemaColumn[], input: Partial<Pro
     { aliases: ['duration', 'subscriptionDuration', 'subscription_duration', 'period'], value: input.duration?.trim() },
     { aliases: ['originalPrice', 'original_price', 'regularPrice', 'regular_price', 'price'], value: origPrice },
     { aliases: ['discountPrice', 'discount_price', 'salePrice', 'sale_price', 'offerPrice', 'offer_price', 'finalPrice'], value: discPrice },
-    { aliases: ['currency', 'currencyCode'], value: input.currency?.trim() || 'USD' },
+    { aliases: ['currency', 'currencyCode'], value: input.currency?.trim() || 'JOD' },
     { aliases: ['stock', 'quantity', 'qty', 'inventory', 'availableQty'], value: stockNum },
     { aliases: ['inStock', 'in_stock', 'available', 'isActive', 'is_active', 'active'], value: input.inStock },
     { aliases: ['imageUrl', 'image_url', 'image', 'cover', 'coverUrl', 'cover_url', 'thumbnail'], value: safeImage },
@@ -973,7 +982,7 @@ export async function createOrder(input: {
     version: 1,
     items: cleanItems,
     adminNote: '',
-    currency: input.currency || 'USD',
+    currency: input.currency || 'JOD',
   });
 
   const data = mapFieldsToExistingColumns(ctx.ordersColumns, [

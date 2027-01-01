@@ -360,17 +360,17 @@ export const PROHIBITED_SHARED_TERMS = [
   'حسابات مشتركة',
 ];
 
-export function formatMoney(amount: number, currency = 'USD'): string {
+export function formatMoney(amount: number, currency = 'JOD'): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   try {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
-      currency: currency && currency.length === 3 ? currency : 'USD',
+      currency: currency && currency.length === 3 ? currency : 'JOD',
       minimumFractionDigits: safe % 1 === 0 ? 0 : 2,
       maximumFractionDigits: 2,
     }).format(safe);
   } catch {
-    return `${safe.toFixed(2)} ${currency || 'USD'}`;
+    return `${safe.toFixed(2)} ${currency || 'JOD'}`;
   }
 }
 

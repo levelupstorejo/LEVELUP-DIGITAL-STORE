@@ -93,7 +93,7 @@ const EMPTY_PRODUCT_FORM: ProductFormState = {
   duration: 'شهر واحد',
   originalPrice: '',
   discountPrice: '',
-  currency: 'USD',
+  currency: 'JOD',
   stock: '10',
   inStock: true,
   imageUrl: '',
@@ -147,6 +147,7 @@ export function AdminDashboard({
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_PRODUCT_FORM);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState('');
   const [savingProduct, setSavingProduct] = useState(false);
 
   // One-time zero-persistence handoff modal
@@ -219,7 +220,7 @@ export function AdminDashboard({
   const metrics = useMemo(() => {
     const paidOrders = orders.filter((o) => o.paymentStatus === 'paid');
     const paidRevenue = paidOrders.reduce((acc, o) => acc + o.totalAmount, 0);
-    const currency = orders[0]?.currency || products[0]?.currency || 'USD';
+    const currency = orders[0]?.currency || products[0]?.currency || 'JOD';
     const pendingActivation = orders.filter(
       (o) => o.deliveryStatus !== 'delivered' && o.deliveryStatus !== 'cancelled'
     ).length;
@@ -303,7 +304,7 @@ export function AdminDashboard({
       duration: p.duration,
       originalPrice: String(p.originalPrice),
       discountPrice: p.discountPrice !== null ? String(p.discountPrice) : '',
-      currency: p.currency || 'USD',
+      currency: p.currency || 'JOD',
       stock: String(p.stock),
       inStock: p.inStock,
       imageUrl: p.imageUrl,
@@ -331,6 +332,11 @@ export function AdminDashboard({
 
   const handleImageUpload = async (file: File | undefined) => {
     if (!file) return;
+    const previewUrl = URL.createObjectURL(file);
+    setImagePreviewUrl((previous) => {
+      if (previous) URL.revokeObjectURL(previous);
+      return previewUrl;
+    });
     setUploadingImage(true);
     setFeedback(null);
     try {
@@ -359,6 +365,13 @@ export function AdminDashboard({
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploadingImage) {
+      setFeedback({
+        type: 'err',
+        text: t('انتظر حتى يكتمل رفع الصورة.', 'Please wait until the image upload finishes.'),
+      });
+      return;
+    }
     if (form.fulfillmentOptions.length === 0) {
       setFeedback({
         type: 'err',
@@ -1517,6 +1530,21 @@ export function AdminDashboard({
                     />
                   </label>
                 </div>
+                {(imagePreviewUrl || form.imageUrl.trim()) && (
+                  <div className="mt-3 overflow-hidden rounded-xl border border-white/10 bg-[#05040B] p-2">
+                    <p className="mb-2 text-xs text-[#B8BBCB]">
+                      {t('معاينة الصورة', 'Image preview')}
+                    </p>
+                    <img
+                      src={imagePreviewUrl || form.imageUrl}
+                      alt={form.name || 'Product preview'}
+                      className="max-h-52 w-full rounded-lg object-contain"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1600,7 +1628,7 @@ export function AdminDashboard({
                 </button>
                 <button
                   type="submit"
-                  disabled={savingProduct}
+                  disabled={savingProduct || uploadingImage}
                   className="btn-primary-lux h-10 rounded-lg px-6 text-[13px] font-bold text-white disabled:opacity-55 cursor-pointer"
                 >
                   {savingProduct ? t('جاري الحفظ...', 'Saving...') : t('حفظ المنتج', 'Save product')}
