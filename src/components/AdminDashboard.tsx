@@ -255,7 +255,8 @@ export function AdminDashboard({
       return (
         ord.orderNumber.toLowerCase().includes(q) ||
         ord.customerName.toLowerCase().includes(q) ||
-        ord.customerPhone.toLowerCase().includes(q)
+        ord.customerPhone.toLowerCase().includes(q) ||
+        ord.items.some((item) => (item.accountIdentifier || '').toLowerCase().includes(q))
       );
     });
   }, [orders, orderQuery, orderDeliveryFilter]);
@@ -1073,7 +1074,17 @@ export function AdminDashboard({
                                     key={`${ord.id}-item-${idx}`}
                                     className="flex items-center justify-between gap-2 text-[12px] text-[#ECEEF4]"
                                   >
-                                    <span className="truncate">{item.name}</span>
+                                    <div className="min-w-0 flex-1">
+                                      <span className="block">{item.name}</span>
+                                      {item.accountIdentifier && (
+                                        <span
+                                          dir="ltr"
+                                          className="mt-1 block break-all text-[11px] text-[#38BDF8]"
+                                        >
+                                          {item.accountIdentifier}
+                                        </span>
+                                      )}
+                                    </div>
                                     <span className="font-mono tabular-nums text-[#C4B5FD] shrink-0">
                                       × {item.quantity}
                                     </span>
